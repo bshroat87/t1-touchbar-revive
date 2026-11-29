@@ -1,0 +1,136 @@
+diff --git i/src/idevicerestore.c w/src/idevicerestore.c
+index 825e24c..049ba46 100644
+--- i/src/idevicerestore.c
++++ w/src/idevicerestore.c
+@@ -1183,13 +1183,21 @@ int idevicerestore_start(struct idevicerestore_client_t* client)
+ 	/* Get OS (filesystem) name from build identity */
+ 	char* os_path = NULL;
+ 	if (build_identity_get_component_path(build_identity, "OS", &os_path) < 0) {
+-		logger(LL_ERROR, "Unable to get path for filesystem component\n");
+-		return -1;
++		/* T1 (iBridge1,1) bundles have no OS filesystem, only an OSRamdisk */
++		if (build_identity_get_component_path(build_identity, "OSRamdisk", &os_path) == 0) {
++			logger(LL_WARNING, "No OS component; using OSRamdisk '%s' as filesystem\n", os_path);
++		} else if (client->flags & (FLAG_SHSHONLY | FLAG_NO_RESTORE)) {
++			logger(LL_WARNING, "No filesystem component in build identity; continuing (shsh/no-restore mode)\n");
++			os_path = NULL;
++		} else {
++			logger(LL_ERROR, "Unable to get path for filesystem component\n");
++			return -1;
++		}
+ 	}
+ 
+ 	/* check if IPSW has OS component 'stored' in ZIP archive, otherwise we need to extract it */
+ 	int needs_os_extraction = 0;
+-	if (client->ipsw->zip) {
++	if (os_path && client->ipsw->zip) {
+ 		ipsw_file_handle_t zfile = ipsw_file_open(client->ipsw, os_path);
+ 		if (zfile) {
+ 			if (!zfile->seekable) {
+@@ -2610,6 +2618,20 @@ int get_tss_response(struct idevicerestore_client_t* client, plist_t build_ident
+ 
+ 	logger(LL_INFO, "Received SHSH blobs\n");
+ 
++	/* T1: keep the AP ticket so combined.memboot can be personalized with the same ticket
++	 * that the restore writes to the T1 as its RootTicket */
++	{
++		plist_t tk = plist_dict_get_item(response, "ApImg4Ticket");
++		if (tk && plist_get_node_type(tk) == PLIST_DATA) {
++			uint64_t tlen = 0;
++			const char *tdata = plist_get_data_ptr(tk, &tlen);
++			char fn[64];
++			snprintf(fn, sizeof(fn), "apticket-%lld.der", (long long)time(NULL));
++			FILE *f = fopen(fn, "wb");
++			if (f) { fwrite(tdata, 1, tlen, f); fclose(f); logger(LL_INFO, "Saved AP ticket to %s\n", fn); }
++		}
++	}
++
+ 	plist_free(request);
+ 	plist_free(parameters);
+ 
+diff --git i/src/restore.c w/src/restore.c
+index e220598..4c96d38 100644
+--- i/src/restore.c
++++ w/src/restore.c
+@@ -1139,7 +1139,8 @@ int restore_send_filesystem(struct idevicerestore_client_t* client, plist_t mess
+ 
+ 	logger(LL_INFO, "About to send filesystem...\n");
+ 
+-	if (build_identity_get_component_path(client->restore->build_identity, "OS", &fsname) < 0) {
++	if (build_identity_get_component_path(client->restore->build_identity, "OS", &fsname) < 0 &&
++	    build_identity_get_component_path(client->restore->build_identity, "OSRamdisk", &fsname) < 0) {
+ 		logger(LL_ERROR, "Unable to get path for filesystem component\n");
+ 		return -1;
+ 	}
+@@ -2532,6 +2533,36 @@ leave:
+ 	return res;
+ }
+ 
++int restore_handle_fdr_memory_commit(struct idevicerestore_client_t* client, plist_t message)
++{
++	logger(LL_INFO, "About to handle FDRMemoryCommit...\n");
++	/* keep a copy of the device's FDR (factory) data */
++	char *xml = NULL; uint32_t xlen = 0;
++	plist_to_xml(message, &xml, &xlen);
++	if (xml) {
++		FILE *f = fopen("fdr-memory-commit.plist", "wb");
++		if (f) { fwrite(xml, 1, xlen, f); fclose(f); logger(LL_INFO, "Saved FDR memory store to fdr-memory-commit.plist (%u bytes)\n", xlen); }
++		free(xml);
++	}
++	logger_dump_plist(LL_DEBUG, message, 1);
++
++	restore_service_client_t service = _restore_get_service_client_for_data_request(client, message);
++	if (!service) {
++		logger(LL_ERROR, "%s: Unable to connect to service client\n", __func__);
++		return -1;
++	}
++	plist_t dict = plist_new_dict();
++	restored_error_t restore_error = _restore_service_send(service, dict, 0);
++	plist_free(dict);
++	_restore_service_free(service);
++	if (restore_error != RESTORE_E_SUCCESS) {
++		logger(LL_ERROR, "During FDRMemoryCommit reply (%d)\n", restore_error);
++		return -1;
++	}
++	logger(LL_INFO, "Done handling FDRMemoryCommit\n");
++	return 0;
++}
++
+ int restore_send_fdr_trust_data(struct idevicerestore_client_t* client, plist_t message)
+ {
+ 	restored_error_t restore_error;
+@@ -5106,6 +5137,13 @@ logger(LL_DEBUG, "%s: type = %s\n", __func__, type);
+ 			}
+ 		}
+ 
++		else if (!strcmp(type, "FDRMemoryCommit")) {
++			if (restore_handle_fdr_memory_commit(client, message) < 0) {
++				logger(LL_ERROR, "Unable to handle FDRMemoryCommit\n");
++				return -1;
++			}
++		}
++
+ 		else if (!strcmp(type, "FDRTrustData")) {
+ 			if(restore_send_fdr_trust_data(client, message) < 0) {
+ 				logger(LL_ERROR, "Unable to send FDR Trust data\n");
+@@ -5366,7 +5404,7 @@ plist_t restore_supported_data_types()
+ 	plist_dict_set_item(dict, "DeviceRestoreInfoPreflight", plist_new_bool(0));
+ 	plist_dict_set_item(dict, "DiagData", plist_new_bool(0));
+ 	plist_dict_set_item(dict, "EANData", plist_new_bool(0));
+-	plist_dict_set_item(dict, "FDRMemoryCommit", plist_new_bool(0));
++	plist_dict_set_item(dict, "FDRMemoryCommit", plist_new_bool(1));
+ 	plist_dict_set_item(dict, "FDRTrustData", plist_new_bool(0));
+ 	plist_dict_set_item(dict, "FUDData", plist_new_bool(0));
+ 	plist_dict_set_item(dict, "FileData", plist_new_bool(0));
+@@ -5637,6 +5675,11 @@ int restore_device(struct idevicerestore_client_t* client, plist_t build_identit
+ 	// FIXME: required?
+ 	//plist_dict_set_item(opts, "AuthInstallRestoreBehavior", plist_new_string("Erase"));
+ 	plist_dict_set_item(opts, "AutoBootDelay", plist_new_uint(0));
++	if (client->device && client->device->product_type && !strncmp(client->device->product_type, "iBridge1,", 9)) {
++		/* T1: restored's local FDR store is read-only; use the in-memory store and commit it to the host */
++		logger(LL_INFO, "T1: requesting in-memory FDR store (FDRMemoryStorePath)\n");
++		plist_dict_set_item(opts, "FDRMemoryStorePath", plist_new_string("/var/tmp/FDRMemoryStore"));
++	}
+ 
+ 	if (client->firmware_preflight_info) {
+ 		plist_t bbus = plist_copy(client->firmware_preflight_info);

@@ -1,0 +1,23 @@
+# personalized to one Mac — never commit
+*.der
+*.im4m
+*.shsh
+*.shsh2
+*.memboot
+fdr-memory-commit*.plist
+*.log
+*.bin
+*.ipsw
+memboot/
+ipsw/
+cache*/
+# build output
+*.ko
+*.o
+*.mod*
+*.cmd
+.*.cmd
+Module.symvers
+modules.order
+.tmp_versions/
+t1-memboot

@@ -1,0 +1,42 @@
+--- a/apple-ibridge.c
++++ b/apple-ibridge.c
+@@ -129,6 +129,12 @@
+ 
+ static bool prefer_apple_ib = true;
+ module_param(prefer_apple_ib, bool, 0644);
++
++/* local: skip the ASOC.SOCW ACPI power calls (SOCW(1) can hard-freeze some T1 Macs;
++ * the Mac firmware already powers and boots the T1). Default: skip. */
++static bool skip_acpi_power = true;
++module_param(skip_acpi_power, bool, 0444);
++MODULE_PARM_DESC(skip_acpi_power, "Skip ASOC.SOCW power calls (default: true)");
+ MODULE_PARM_DESC(prefer_apple_ib,
+ 	"Prefer apple_ib* over upstream hid-appletb-* and appletbdrm (default: Y) — MBP14,3");
+ 
+@@ -979,7 +985,7 @@
+ 	}
+ 
+ 	/* ensure iBridge is powered on */
+-	sts = acpi_execute_simple_method(ib_dev->asoc_socw, NULL, 1);
++	sts = skip_acpi_power ? AE_OK : acpi_execute_simple_method(ib_dev->asoc_socw, NULL, 1);
+ 	if (ACPI_FAILURE(sts))
+ 		dev_warn(LOG_DEV(ib_dev), "SOCW(1) failed: %s\n",
+ 			 acpi_format_exception(sts));
+@@ -1060,6 +1066,8 @@
+ 
+ 	ib_dev = acpi_driver_data(to_acpi_device(dev));
+ 
++	if (skip_acpi_power)
++		return 0;
+ 	rc = acpi_execute_simple_method(ib_dev->asoc_socw, NULL, 0);
+ 	if (ACPI_FAILURE(rc))
+ 		dev_warn(dev, "SOCW(0) failed: %s\n",
+@@ -1075,6 +1083,8 @@
+ 
+ 	ib_dev = acpi_driver_data(to_acpi_device(dev));
+ 
++	if (skip_acpi_power)
++		return 0;
+ 	rc = acpi_execute_simple_method(ib_dev->asoc_socw, NULL, 1);
+ 	if (ACPI_FAILURE(rc))
+ 		dev_warn(dev, "SOCW(1) failed: %s\n",
