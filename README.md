@@ -185,7 +185,7 @@ cd driver/appleibridge-0.1 && make
 sudo TB_MODDIR=$PWD ../../install/touchbar-enable.sh
 ```
 
-You should see `SUCCESS: fnmode=0 idle=-1 dim=-1`, and the Touch Bar shows Esc and F1–F12. Then make it permanent:
+You should see `SUCCESS: fnmode=1 idle=-1 dim=-1`. The Touch Bar shows media and brightness controls, and switches to F1–F12 while you hold **Fn**, as on macOS. Then make it permanent:
 
 ```bash
 make clean
@@ -200,12 +200,12 @@ journalctl -u touchbar.service -b
 * installs the driver with **DKMS**, so it rebuilds on kernel updates
 * installs `touchbar.service`, which loads the modules late (after `multi-user.target`) with `insmod`, in keyboard mode, and hands HID interface `.0002` from `hid-sensor-hub` to `apple-ibridge-hid`. Without that hand-over the Touch Bar stays dark with no error.
 
-The Touch Bar layout is set by `fnmode` in `touchbar-enable.sh`:
+The Touch Bar layout is set by `FNMODE` in `/etc/default/touchbar` (`install.sh` creates it with `FNMODE=1`). To change it, edit the file and run `sudo systemctl restart touchbar.service`:
 
 | `fnmode` | Shows |
 |---|---|
-| 0 | Esc + F1–F12, always (default here) |
-| 1 | media keys; F-keys while Fn is held |
+| 0 | Esc + F1–F12, always |
+| 1 | media keys; F-keys while Fn is held, like macOS (default) |
 | 2 | F-keys; media keys while Fn is held |
 | 3 | media keys only |
 

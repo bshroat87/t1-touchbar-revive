@@ -18,10 +18,12 @@ ls -l /lib/modules/"$(uname -r)"/updates/dkms/ | grep -i apple
 echo "== 3. late-start service"
 install -m 755 touchbar-enable.sh /usr/local/sbin/touchbar-enable.sh
 install -m 644 touchbar.service /etc/systemd/system/touchbar.service
+# Touch Bar layout: 1 = media keys, F-keys while Fn held (macOS-like). Keep an existing choice.
+[ -e /etc/default/touchbar ] || echo 'FNMODE=1' > /etc/default/touchbar
 systemctl daemon-reload
 systemctl enable touchbar.service
 echo "done. Reboot to test; check with: journalctl -u touchbar.service -b"
 
 # --- uninstall ---
-# systemctl disable touchbar.service; rm /etc/systemd/system/touchbar.service /usr/local/sbin/touchbar-enable.sh
+# systemctl disable touchbar.service; rm /etc/systemd/system/touchbar.service /usr/local/sbin/touchbar-enable.sh /etc/default/touchbar
 # dkms remove appleibridge/0.1 --all; rm -rf /usr/src/appleibridge-0.1; rm /etc/modprobe.d/appleibridge-blacklist.conf
