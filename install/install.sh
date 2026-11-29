@@ -22,8 +22,18 @@ install -m 644 touchbar.service /etc/systemd/system/touchbar.service
 [ -e /etc/default/touchbar ] || echo 'FNMODE=1' > /etc/default/touchbar
 systemctl daemon-reload
 systemctl enable touchbar.service
+
+echo "== 4. resume hook (wakes the T1 after suspend; needs acpi_call)"
+install -m 755 touchbar-resume /usr/lib/systemd/system-sleep/touchbar-resume
+if ! modinfo acpi_call >/dev/null 2>&1; then
+	echo "WARNING: acpi_call module not found. Install it, or the Touch Bar stays blank after suspend:"
+	echo "         sudo pacman -S --needed acpi_call-dkms"
+fi
+
 echo "done. Reboot to test; check with: journalctl -u touchbar.service -b"
+echo "after a suspend/resume: journalctl -t touchbar-resume -b"
 
 # --- uninstall ---
 # systemctl disable touchbar.service; rm /etc/systemd/system/touchbar.service /usr/local/sbin/touchbar-enable.sh /etc/default/touchbar
+# rm /usr/lib/systemd/system-sleep/touchbar-resume
 # dkms remove appleibridge/0.1 --all; rm -rf /usr/src/appleibridge-0.1; rm /etc/modprobe.d/appleibridge-blacklist.conf

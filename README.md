@@ -194,11 +194,18 @@ reboot
 journalctl -u touchbar.service -b
 ```
 
-`install.sh` does three things:
+`install.sh` needs `acpi_call` for the resume fix (see below), so install it first:
+
+```bash
+sudo pacman -S --needed acpi_call-dkms
+```
+
+`install.sh` does four things:
 
 * blacklists `apple_ibridge`, `apple_ib_tb` and `apple_ib_als` from auto-loading. `apple_ibridge` has an ACPI alias (`APP7777`), so udev would otherwise load it early in boot. If it wedges there, boot hangs.
 * installs the driver with **DKMS**, so it rebuilds on kernel updates
 * installs `touchbar.service`, which loads the modules late (after `multi-user.target`) with `insmod`, in keyboard mode, and hands HID interface `.0002` from `hid-sensor-hub` to `apple-ibridge-hid`. Without that hand-over the Touch Bar stays dark with no error.
+* installs `touchbar-resume` into `/usr/lib/systemd/system-sleep/`, which wakes the T1 after suspend (next section)
 
 The Touch Bar layout is set by `FNMODE` in `/etc/default/touchbar` (`install.sh` creates it with `FNMODE=1`). To change it, edit the file and run `sudo systemctl restart touchbar.service`:
 
@@ -211,11 +218,35 @@ The Touch Bar layout is set by `FNMODE` in `/etc/default/touchbar` (`install.sh`
 
 **Driver changes in this copy:**
 
-* `skip_acpi_power` (**default on**) skips every `ASOC.SOCW` ACPI power call. Another project reports that `SOCW(1)` can hard-freeze these Macs, and the firmware already powers the T1. The diff is in `patches/appleibridge-skip-acpi-power.patch`.
+* `skip_acpi_power` (**default on**) skips every `ASOC.SOCW` ACPI call. Another project reports that `SOCW(1)` can hard-freeze these Macs, and the firmware already powers the T1 at boot. On a MacBookPro14,2 `SOCW(1)` turned out to be safe and is needed after suspend; the resume hook below calls it on its own. The diff is in `patches/appleibridge-skip-acpi-power.patch`.
 * The DKMS `Makefile` builds against the *target* kernel (`KVERSION=${kernelver}`), not `uname -r`.
 * There's no `REMAKE_INITRD`, so the modules stay out of the initramfs.
 
-Untested: Touch Bar behaviour after suspend/resume with `skip_acpi_power`. If it's dark after waking, run `sudo systemctl restart touchbar.service`.
+### Suspend and resume
+
+Without the resume hook, the Touch Bar is **blank after every lid-close**, even though everything looks fine: the T1 is still `05ac:8600`, both HID interfaces are bound, the driver logs `Touchbar resumed.`, and its mode and display commands return no errors. Toggling `idle_timeout` and reloading `apple_ib_tb` don't help, and neither does `systemctl restart touchbar.service`. The T1 is asleep and ignores them.
+
+The cause is `SOCW`, defined in an SSDT under `\_SB.PCI0.XHC1.RHUB.ASOC` (the `APP7777` device). It doesn't switch power; it sends messages to the T1 through the embedded controller's mailbox (`\_SB.MBOX`):
+
+| Call | Mailbox messages | Meaning (inferred) |
+|---|---|---|
+| `SOCW(0)` | `1` | host going to sleep |
+| `SOCW(1)` | `6`, then `2` | host awake |
+
+`MBOX` polls with bounded timeouts (about 1 s for the EC, then about 4 s for the T1's GPIO handshake), so a call can stall for a few seconds but has no unbounded loop. The firmware puts the T1 to sleep along with the Mac, and it stays asleep until the host sends `SOCW(1)`, which `skip_acpi_power` suppresses.
+
+`install/touchbar-resume` runs on every wake. It waits 2 s, calls `SOCW(1)` through `acpi_call` (expect `0x0`), then sets `idle_timeout` to `-2` and back to `-1`, so the driver resends mode and display to the now-awake T1. To do the same by hand:
+
+```bash
+sudo modprobe acpi_call
+echo '\_SB.PCI0.XHC1.RHUB.ASOC.SOCW 1' | sudo tee /proc/acpi/call; sudo cat /proc/acpi/call; echo
+d=$(readlink -f /sys/bus/hid/devices/0003:05AC:8600.0001)
+echo -2 | sudo tee $d/idle_timeout; sleep 1; echo -1 | sudo tee $d/idle_timeout
+```
+
+The hook doesn't send `SOCW(0)` before suspend. Waking works without it, and it hasn't been tested. Tested on a MacBookPro14,2 (T1, kernel 7.2.15) with a few lid-close cycles.
+
+To inspect `SOCW` on your own Mac: `sudo pacman -S acpica`, copy `/sys/firmware/acpi/tables/DSDT` and each `SSDT*` to files, then decompile each SSDT separately with `iasl -e dsdt.dat -d SSDTn.dat` and `grep -l SOCW *.dsl`.
 
 ---
 
@@ -232,6 +263,8 @@ Untested: Touch Bar behaviour after suspend/resume with `skip_acpi_power`. If it
 | After `memboot` the T1 resets straight back to `1281` | The bundle is signed with the wrong ticket. Use the **restore's** `apticket-*.der` |
 | `irecovery -s` shows `898c9b8847addcc7:252` sometimes and sometimes not | Meaningless: it alternates with every command. Don't use it to judge whether an image was accepted |
 | `05ac:8600` present but the Touch Bar is dark | `hid-sensor-hub` holds `0003:05AC:8600.0002`. `touchbar-enable.sh` hands it over |
+| Touch Bar blank after suspend/resume, no errors anywhere | The T1 never got `SOCW(1)`. Install `acpi_call-dkms` and the `touchbar-resume` hook ([Suspend and resume](#suspend-and-resume)) |
+| After the restore, no battery in the bar and `upowerd` exits with status 127 | `libplist-git` ships a new soname (`libplist-2.0.so.12`) and the repo's `upower` needs `libplist-2.0.so.4`. Once the T1 boots from the ESP, the restore tools aren't needed: remove `idevicerestore-git`, `libirecovery-git` and the `-git-debug` packages, then `pacman -S libplist libimobiledevice libimobiledevice-glue libusbmuxd usbmuxd libtatsu` to go back to the repo packages, and restart the bar |
 
 ## Privacy: don't publish these
 

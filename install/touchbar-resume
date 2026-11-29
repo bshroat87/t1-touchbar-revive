@@ -1,0 +1,36 @@
+#!/bin/bash
+# systemd-sleep hook: bring the T1 Touch Bar back after suspend.
+#
+# On resume the Mac firmware leaves the T1 asleep until the host sends the
+# "awake" mailbox messages via ACPI \_SB.PCI0.XHC1.RHUB.ASOC.SOCW(1) (MBOX 6, then 2).
+# apple_ibridge is loaded with skip_acpi_power=1, so nothing sends them; the driver's
+# own resume commands then reach a sleeping T1 and the strip stays blank.
+# Fix: call SOCW(1) via acpi_call, then toggle idle_timeout so the driver
+# re-sends mode/display to the now-awake T1.
+#
+# Installed by install.sh to /usr/lib/systemd/system-sleep/touchbar-resume
+# Needs:   acpi_call-dkms (the hook loads the module itself)
+
+[ "$1" = post ] || exit 0
+
+sleep 2
+log() { logger -t touchbar-resume "$*"; }
+
+modprobe acpi_call 2>/dev/null
+if [ ! -w /proc/acpi/call ]; then
+	log "acpi_call not available; skipping SOCW(1)"
+else
+	echo '\_SB.PCI0.XHC1.RHUB.ASOC.SOCW 1' > /proc/acpi/call
+	log "SOCW(1) -> $(tr -d '\0' < /proc/acpi/call)"
+fi
+
+d=$(readlink -f /sys/bus/hid/devices/0003:05AC:8600.0001 2>/dev/null)
+if [ -n "$d" ] && [ -w "$d/idle_timeout" ]; then
+	echo -2 > "$d/idle_timeout"
+	sleep 1
+	echo -1 > "$d/idle_timeout"
+	log "Touch Bar mode/display re-sent"
+else
+	log "Touch Bar sysfs controls not found; nothing re-sent"
+fi
+exit 0
