@@ -12,6 +12,8 @@ This applies to 2016–2017 MacBook Pros with a Touch Bar and a T1 chip after a 
 
 > ⚠️ **This is experimental.** It flashes your T1 chip with patched community tools and loads an out-of-tree kernel driver. It worked on the machine above. A broken T1 can't get much worse, but you're doing this at your own risk.
 
+> 🤖 **Written with AI.** The code, patches, reverse-engineering notes and this README were written by Claude Code (Anthropic's AI coding agent), working on my Mac at my direction. I tested every step on the hardware above, but I didn't write the code by hand, and parts of the analysis (disassembly, ACPI and protocol details) are the AI's reading and haven't been independently reviewed. Check the scripts before you run them, and open an issue if something is wrong.
+
 ---
 
 ## Why it breaks
@@ -271,6 +273,8 @@ To inspect `SOCW` on your own Mac: `sudo pacman -S acpica`, copy `/sys/firmware/
 `apticket-*.der`, `combined.memboot`, `fdr-memory-commit.plist`, `restore.log`, `*.shsh` and flash dumps are **personalized to one Mac**. They contain its ECID and nonces, and the FDR file holds its factory data. Never use another Mac's files, and don't commit yours. `.gitignore` here excludes them.
 
 ## Credits
+
+* [Claude Code](https://claude.com/claude-code): wrote the code, patches and documentation in this repo, which were tested on real hardware by the repo owner
 
 * [nohzafk/omarchy-macbookpro-t1](https://github.com/nohzafk/omarchy-macbookpro-t1): the T1 Touch Bar driver copy with the deadlock and struct-ordering fixes, and the `touchbar-enable.sh` / `touchbar.service` recipe this repo builds on
 * [F13-Kr1pt0n/macbook-pro-touchbar-driver](https://github.com/F13-Kr1pt0n/macbook-pro-touchbar-driver): upstream of the `apple-ibridge` driver
