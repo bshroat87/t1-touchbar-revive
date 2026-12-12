@@ -24,7 +24,13 @@ else
 	log "SOCW(1) -> $(tr -d '\0' < /proc/acpi/call)"
 fi
 
-d=$(readlink -f /sys/bus/hid/devices/0003:05AC:8600.0001 2>/dev/null)
+# The HID instance number (.0001, .0005, ...) changes whenever the T1 is re-enumerated,
+# so find the iBridge keyboard by its USB interface (2) instead.
+d=""
+for h in /sys/bus/hid/devices/0003:05AC:8600.*; do
+	r=$(readlink -f "$h" 2>/dev/null)
+	case "$r" in */*:1.2/*) [ -e "$r/idle_timeout" ] && { d=$r; break; } ;; esac
+done
 if [ -n "$d" ] && [ -w "$d/idle_timeout" ]; then
 	echo -2 > "$d/idle_timeout"
 	sleep 1

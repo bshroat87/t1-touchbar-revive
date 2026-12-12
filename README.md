@@ -242,7 +242,7 @@ The cause is `SOCW`, defined in an SSDT under `\_SB.PCI0.XHC1.RHUB.ASOC` (the `A
 ```bash
 sudo modprobe acpi_call
 echo '\_SB.PCI0.XHC1.RHUB.ASOC.SOCW 1' | sudo tee /proc/acpi/call; sudo cat /proc/acpi/call; echo
-d=$(readlink -f /sys/bus/hid/devices/0003:05AC:8600.0001)
+d=$(for h in /sys/bus/hid/devices/0003:05AC:8600.*; do readlink -f $h; done | grep ":1.2/")
 echo -2 | sudo tee $d/idle_timeout; sleep 1; echo -1 | sudo tee $d/idle_timeout
 ```
 
@@ -264,7 +264,9 @@ To inspect `SOCW` on your own Mac: `sudo pacman -S acpica`, copy `/sys/firmware/
 | `FAILURE:52 ... fdr_recover` | Unpatched idevicerestore (`FDRMemoryStorePath`) |
 | After `memboot` the T1 resets straight back to `1281` | The bundle is signed with the wrong ticket. Use the **restore's** `apticket-*.der` |
 | `irecovery -s` shows `898c9b8847addcc7:252` sometimes and sometimes not | Meaningless: it alternates with every command. Don't use it to judge whether an image was accepted |
-| `05ac:8600` present but the Touch Bar is dark | `hid-sensor-hub` holds `0003:05AC:8600.0002`. `touchbar-enable.sh` hands it over |
+| `05ac:8600` present but the Touch Bar is dark | `hid-sensor-hub` holds the Touch Bar HID interface (USB interface 3). `touchbar-enable.sh` hands it over |
+| Touch Bar dark, `touchbar.service` says `skipped, unmet condition`, and `/sys/bus/hid/devices/` has no `05AC:8600` entries | usbmuxd's udev rule (`/usr/lib/udev/rules.d/39-usbmuxd.rules`) matches `05ac:8600` and sets `bConfigurationValue=0`, leaving the T1 with no interfaces. Check with `cat /sys/bus/usb/devices/*/bConfigurationValue` next to `lsusb`. `install.sh` (step 1b) writes an override without the T1 to `/etc/udev/rules.d/39-usbmuxd.rules`. Shows up after installing or reinstalling the repo `usbmuxd` |
+| HID devices are `0003:05AC:8600.0005`, `.0006` and so on instead of `.0001`/`.0002` | Normal after the T1 is re-enumerated or reconfigured. Older versions of these scripts hardcoded `.0001`/`.0002`; current ones look the devices up by USB interface (`:1.2` keyboard, `:1.3` Touch Bar) |
 | Touch Bar blank after suspend/resume, no errors anywhere | The T1 never got `SOCW(1)`. Install `acpi_call-dkms` and the `touchbar-resume` hook ([Suspend and resume](#suspend-and-resume)) |
 | After the restore, no battery in the bar and `upowerd` exits with status 127 | `libplist-git` ships a new soname (`libplist-2.0.so.12`) and the repo's `upower` needs `libplist-2.0.so.4`. Once the T1 boots from the ESP, the restore tools aren't needed: remove `idevicerestore-git`, `libirecovery-git` and the `-git-debug` packages, then `pacman -S libplist libimobiledevice libimobiledevice-glue libusbmuxd usbmuxd libtatsu` to go back to the repo packages, and restart the bar |
 

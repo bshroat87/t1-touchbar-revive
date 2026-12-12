@@ -28,9 +28,22 @@ log() { printf '%s %s\n' "$(date '+%H:%M:%S')" "$*"; }
 # symlinks, so `find /sys/bus/hid/devices -name fnmode` finds nothing even when the
 # attribute exists. Resolve the link instead. Getting this wrong reported a false failure
 # and triggered a pointless module reload that leaked a stale input device each time.
+# HID instance numbers (.0001/.0002) are NOT stable: they increase every time the T1 is
+# re-enumerated or reconfigured. Find each device by its USB interface instead:
+# interface 2 = iBridge keyboard (fnmode lives here), interface 3 = Touch Bar reports.
+hid_on_iface() {
+	local d
+	for d in /sys/bus/hid/devices/0003:05AC:8600.*; do
+		[ -e "$d" ] || continue
+		case "$(readlink -f "$d")" in */*:1."$1"/*) basename "$d"; return 0;; esac
+	done
+	return 1
+}
+
 tb_attr_dir() {
-	local real
-	real=$(readlink -f "/sys/bus/hid/devices/0003:05AC:8600.0001" 2>/dev/null) || return 1
+	local real kb
+	kb=$(hid_on_iface 2) || return 1
+	real=$(readlink -f "/sys/bus/hid/devices/$kb" 2>/dev/null) || return 1
 	[ -n "$real" ] && [ -e "$real/fnmode" ] && { printf '%s' "$real"; return 0; }
 	return 1
 }
@@ -38,7 +51,6 @@ tb_attr_dir() {
 
 KDIR="${TB_MODDIR:-/lib/modules/$(uname -r)/updates/dkms}"
 WORK=/run/touchbar
-IBDEV=0003:05AC:8600.0002
 HIDDRV=/sys/bus/hid/drivers
 
 # ── 0. is the T1 even alive? ─────────────────────────────────────────────────────────────
@@ -51,6 +63,8 @@ for d in /sys/bus/usb/devices/*/; do
 done
 [ -n "$found" ] || { log "no iBridge (05ac:8600) present — nothing to do"; exit 0; }
 log "iBridge present"
+IBDEV=$(hid_on_iface 3) || { log "Touch Bar HID interface not found (USB configuration not 1? check the usbmuxd udev rule)"; exit 1; }
+log "Touch Bar interface is $IBDEV"
 
 # ── 1. unpack the DKMS modules (rebuilt on every kernel update, so unpack fresh) ─────────
 mkdir -p "$WORK"
@@ -81,9 +95,9 @@ if ! grep -q '^apple_ib_tb ' /proc/modules; then
 	log "apple_ib_tb loaded"
 fi
 
-# ── 3. take interface .0002 back from whichever generic driver holds it ──────────────────
+# ── 3. take the Touch Bar interface back from whichever generic driver holds it ──────────────────
 cur=$(basename "$(readlink -f "/sys/bus/hid/devices/$IBDEV/driver" 2>/dev/null)" 2>/dev/null || echo none)
-log "interface .0002 currently owned by: $cur"
+log "interface $IBDEV currently owned by: $cur"
 if [ "$cur" != "apple-ibridge-hid" ]; then
 	if [ -e "$HIDDRV/$cur/unbind" ]; then
 		printf '%s' "$IBDEV" > "$HIDDRV/$cur/unbind" 2>/dev/null && log "unbound from $cur"
