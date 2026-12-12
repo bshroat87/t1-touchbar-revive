@@ -202,12 +202,20 @@ journalctl -u touchbar.service -b
 sudo pacman -S --needed acpi_call-dkms
 ```
 
-`install.sh` does four things:
+`install.sh` does five things:
 
 * blacklists `apple_ibridge`, `apple_ib_tb` and `apple_ib_als` from auto-loading. `apple_ibridge` has an ACPI alias (`APP7777`), so udev would otherwise load it early in boot. If it wedges there, boot hangs.
+* if `usbmuxd` is installed, writes `/etc/udev/rules.d/39-usbmuxd.rules`, a copy of its udev rule without the T1. The stock rule sets the T1 to USB configuration 0, which leaves it with no interfaces and a dark Touch Bar.
 * installs the driver with **DKMS**, so it rebuilds on kernel updates
-* installs `touchbar.service`, which loads the modules late (after `multi-user.target`) with `insmod`, in keyboard mode, and hands HID interface `.0002` from `hid-sensor-hub` to `apple-ibridge-hid`. Without that hand-over the Touch Bar stays dark with no error.
+* installs `touchbar.service`, which loads the modules late (after `multi-user.target`) with `insmod`, in keyboard mode, and hands the Touch Bar HID interface (USB interface 3) from `hid-sensor-hub` to `apple-ibridge-hid`. Without that hand-over the Touch Bar stays dark with no error.
 * installs `touchbar-resume` into `/usr/lib/systemd/system-sleep/`, which wakes the T1 after suspend (next section)
+
+**Updating an existing install:** installs from before 2026-12-11 can go dark after `usbmuxd` is installed or reinstalled, or whenever the HID devices are renumbered. To pick up the fixes, rerun the installer. It's safe to run again and keeps your `/etc/default/touchbar`:
+
+```bash
+cd t1-touchbar-revive && git pull
+cd install && sudo ./install.sh && sudo systemctl restart touchbar.service
+```
 
 The Touch Bar layout is set by `FNMODE` in `/etc/default/touchbar` (`install.sh` creates it with `FNMODE=1`). To change it, edit the file and run `sudo systemctl restart touchbar.service`:
 
